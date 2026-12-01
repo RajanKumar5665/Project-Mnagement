@@ -1,34 +1,34 @@
-import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { ShieldAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { Button, EmptyState, PageLoader } from './ui';
 
-const ProtectedRoute = ({ children, requiredRole = null }) => {
+export const ProtectedRoute = ({ children, roles }) => {
   const { user, loading, isAuthenticated } = useAuth();
+  const location = useLocation();
 
-  if (loading) {
+  if (loading) return <PageLoader />;
+  if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (roles && !roles.includes(user.role)) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
-      </div>
+      <EmptyState
+        icon={ShieldAlert}
+        title="You don't have access to this page"
+        description="Ask an admin if you think you should be able to see it."
+        action={
+          <Link to="/dashboard">
+            <Button variant="secondary">Back to dashboard</Button>
+          </Link>
+        }
+      />
     );
   }
-
-  if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
-  }
-
-  if (requiredRole && user?.role !== requiredRole) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-red-600 mb-4">Access Denied</h1>
-          <p className="text-gray-600">You don't have permission to access this page.</p>
-        </div>
-      </div>
-    );
-  }
-
   return children;
 };
 
-export default ProtectedRoute;
+// Pages for signed-out visitors (landing, login, register)
+export const GuestRoute = ({ children }) => {
+  const { loading, isAuthenticated } = useAuth();
+  if (loading) return <PageLoader />;
+  return isAuthenticated ? <Navigate to="/dashboard" replace /> : children;
+};

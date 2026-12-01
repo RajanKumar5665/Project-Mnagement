@@ -1,512 +1,370 @@
-import React, { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, CheckCircle2, CircleDot, ClipboardList, FolderPlus, Hourglass, Inbox, MessageSquareWarning, Play, Plus, UserPlus } from 'lucide-react';
+import { activityApi, tasksApi } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import projectService from '../services/projectService';
-import taskService from '../services/taskService';
-import { 
-  FolderPlus, 
-  CheckSquare, 
-  Clock, 
-  TrendingUp,
-  Calendar,
-  Users,
-  Activity,
-  BarChart3,
-  AlertCircle,
-  Target,
-  Zap
-} from 'lucide-react';
-import { 
-  PieChart, 
-  Pie, 
-  Cell, 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  Legend, 
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  Area,
-  AreaChart
-} from 'recharts';
-import Sidebar from '../components/Sidebar';
+import { useWorkspace } from '../context/WorkspaceContext';
+import useAsync from '../hooks/useAsync';
+import { canManageProject, fmtDate, fromNow, greeting, isLead, isOverdue, progressOf } from '../lib/constants';
+import { Avatar, Button, Card, EmptyState, PageHeader, ProgressBar, Skeleton, StatCard, Tabs, cx } from '../components/ui';
+import { ReviewNote, TaskRow } from '../components/TaskBits';
 
-const Dashboard = () => {
+const byDue = (a, b) => (a.deadline ? new Date(a.deadline) : Infinity) - (b.deadline ? new Date(b.deadline) : Infinity);
+
+const ActivityCard = ({ activity }) => (
+  <Card>
+    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+      <h2 className="font-semibold text-slate-900">Recent activity</h2>
+      <Link to="/activity" className="text-sm font-medium text-indigo-600 hover:text-indigo-700">
+        View all
+      </Link>
+    </div>
+    {!activity?.length ? (
+      <p className="px-4 py-8 text-center text-sm text-slate-500">No activity yet.</p>
+    ) : (
+      <ul className="space-y-4 p-4">
+        {activity.map((a) => (
+          <li key={a._id} className="flex gap-3">
+            <Avatar user={a.userId} size="xs" className="mt-0.5" />
+            <div className="min-w-0 text-sm">
+              <p className="text-slate-700">
+                <span className="font-medium text-slate-900">{a.userId?.name || 'Someone'}</span> {a.action}
+              </p>
+              <p className="text-xs text-slate-400">
+                {a.projectId?.title} · {fromNow(a.createdAt)}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    )}
+  </Card>
+);
+
+const ProjectsCard = ({ projects }) => (
+  <Card>
+    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+      <h2 className="font-semibold text-slate-900">Projects</h2>
+      <Link to="/projects" className="text-sm font-medium text-indigo-600 hover:text-indigo-700">
+        View all
+      </Link>
+    </div>
+    {projects.length === 0 ? (
+      <p className="px-4 py-8 text-center text-sm text-slate-500">No projects yet.</p>
+    ) : (
+      <div className="divide-y divide-slate-100">
+        {projects.slice(0, 5).map((p) => (
+          <Link key={p._id} to={`/projects/${p._id}`} className="block px-4 py-3 transition hover:bg-slate-50">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-slate-900">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: p.color }} />
+                <span className="truncate">{p.title}</span>
+              </span>
+              <span className="text-xs text-slate-500">{progressOf(p.taskStats)}%</span>
+            </div>
+            <ProgressBar value={progressOf(p.taskStats)} color={p.color} className="mt-2 h-1.5" />
+          </Link>
+        ))}
+      </div>
+    )}
+  </Card>
+);
+
+// ---------------- Team leader / manager ----------------
+
+const LeadSteps = ({ projects, hasMembers, hasTasks }) => {
+  const { newProject, newTask } = useWorkspace();
+  const first = projects[0];
+  const steps = [
+    { done: projects.length > 0, title: 'Create a project', action: <Button size="sm" icon={FolderPlus} onClick={newProject}>New project</Button> },
+    {
+      done: hasMembers,
+      title: 'Add team members',
+      action: first && (
+        <Link to={`/projects/${first._id}?setup=1`}>
+          <Button size="sm" icon={UserPlus}>
+            Add members
+          </Button>
+        </Link>
+      ),
+    },
+    { done: hasTasks, title: 'Assign tasks', action: <Button size="sm" icon={ClipboardList} onClick={() => newTask()}>Assign a task</Button> },
+  ];
+  const current = steps.findIndex((s) => !s.done);
+  if (current === -1) return null;
+  return (
+    <Card className="mb-6 p-6">
+      <h2 className="font-semibold text-slate-900">Get your team started</h2>
+      <p className="mt-1 text-sm text-slate-500">Three steps. Then your members work on their tasks and send them to you for review.</p>
+      <div className="mt-5 grid gap-3 md:grid-cols-3">
+        {steps.map((s, i) => (
+          <div
+            key={s.title}
+            className={cx(
+              'rounded-xl border p-4',
+              s.done ? 'border-emerald-200 bg-emerald-50/50' : i === current ? 'border-indigo-300 bg-indigo-50/40 ring-1 ring-indigo-200' : 'border-slate-200 opacity-60'
+            )}
+          >
+            <div className="flex items-center gap-2">
+              {s.done ? (
+                <CheckCircle2 className="h-5 w-5 text-emerald-500" />
+              ) : (
+                <span className={cx('flex h-5 w-5 items-center justify-center rounded-full text-xs font-semibold', i === current ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600')}>
+                  {i + 1}
+                </span>
+              )}
+              <p className={cx('text-sm font-medium', s.done ? 'text-emerald-800' : 'text-slate-900')}>{s.title}</p>
+            </div>
+            {i === current && s.action && <div className="mt-3 pl-7">{s.action}</div>}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+};
+
+const LeadDashboard = () => {
   const { user } = useAuth();
-  const navigate = useNavigate();
-  const [stats, setStats] = useState({
-    totalProjects: 0,
-    totalTasks: 0,
-    completedTasks: 0,
-    pendingTasks: 0
-  });
-  const [recentProjects, setRecentProjects] = useState([]);
-  const [recentTasks, setRecentTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { projects, refreshKey, openTask, setTaskStatus, newTask, newProject } = useWorkspace();
+  const [tab, setTab] = useState('open');
+  const { data: tasks, loading } = useAsync(() => tasksApi.list().then((r) => r.tasks), [refreshKey]);
+  const { data: activity } = useAsync(() => activityApi.recent(8).then((r) => r.logs), [refreshKey]);
 
-  useEffect(() => {
-    if (user) {
-      fetchDashboardData();
-    }
-  }, [user]);
-
-  const fetchDashboardData = async () => {
-    try {
-      setLoading(true);
-      
-      // Fetch projects
-      const projectsResponse = await projectService.getUserProjects();
-      let projects = [];
-      if (projectsResponse.success) {
-        projects = projectsResponse.projects;
-        setRecentProjects(projects.slice(0, 3)); // Get recent 3 projects
-      }
-
-      // Fetch tasks from all projects
-      let allTasks = [];
-      for (const project of projects) {
-        try {
-          const tasksResponse = await taskService.getProjectTasks(project._id);
-          if (tasksResponse.success) {
-            allTasks.push(...tasksResponse.tasks);
-          }
-        } catch (error) {
-          console.error(`Failed to fetch tasks for project ${project._id}`);
-        }
-      }
-
-      // Calculate stats
-      const completedTasks = allTasks.filter(task => task.status === 'done');
-      const pendingTasks = allTasks.filter(task => task.status === 'pending');
-      
-      setStats({
-        totalProjects: projects.length,
-        totalTasks: allTasks.length,
-        completedTasks: completedTasks.length,
-        pendingTasks: pendingTasks.length
-      });
-
-      // Set recent tasks
-      setRecentTasks(allTasks.slice(0, 5));
-      
-    } catch (error) {
-      console.error('Failed to fetch dashboard data:', error);
-    } finally {
-      setLoading(false);
-    }
+  const myProjects = useMemo(() => projects.filter((p) => canManageProject(p, user)), [projects, user]);
+  const hasMembers = myProjects.some((p) => p.members.length > 0);
+  const all = useMemo(() => tasks || [], [tasks]);
+  const review = all.filter((t) => t.status === 'review');
+  const lists = {
+    open: all.filter((t) => t.status === 'pending' || t.status === 'in-progress').sort(byDue),
+    overdue: all.filter(isOverdue).sort(byDue),
+    done: all.filter((t) => t.status === 'done').sort((a, b) => new Date(b.completedAt || b.updatedAt) - new Date(a.completedAt || a.updatedAt)),
   };
 
-  const getRoleBadgeColor = (role) => {
-    switch (role) {
-      case 'admin':
-        return 'bg-red-100 text-red-800';
-      case 'manager':
-        return 'bg-yellow-100 text-yellow-800';
-      case 'member':
-        return 'bg-green-100 text-green-800';
-      default:
-        return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  const getTaskStatusColor = (status) => {
-    switch (status) {
-      case 'done':
-        return 'bg-green-100 text-green-800';
-      case 'in-progress':
-        return 'bg-yellow-100 text-yellow-800';
-      default:
-        return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  if (!user) {
-    navigate('/login');
-    return null;
-  }
+  // Team members and how much open work each has
+  const teamLoad = useMemo(() => {
+    const map = new Map();
+    myProjects.forEach((p) => p.members.forEach((m) => map.set(m._id, { user: m, open: 0, review: 0 })));
+    all.forEach((t) => {
+      const row = map.get(t.assignedTo?._id);
+      if (!row) return;
+      if (t.status === 'review') row.review += 1;
+      else if (t.status !== 'done') row.open += 1;
+    });
+    return [...map.values()].sort((a, b) => b.open - a.open);
+  }, [myProjects, all]);
 
   return (
-    <div className="flex h-screen bg-gray-50">
-      <Sidebar />
-      
-      <div className="flex-1 overflow-auto">
-        {/* Header */}
-        <div className="bg-white shadow-sm border-b border-gray-200 p-6">
-          <div className="flex justify-between items-center">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-              <p className="text-gray-600 mt-1">Welcome back, {user.name}!</p>
+    <>
+      <PageHeader
+        title={`${greeting()}, ${user.name.split(' ')[0]}`}
+        description={`${fmtDate(new Date(), 'EEEE, MMMM d')} · ${review.length ? `${review.length} task${review.length === 1 ? '' : 's'} waiting for your review` : 'Nothing waiting for review'}`}
+        actions={
+          <>
+            <Button variant="secondary" icon={FolderPlus} onClick={newProject}>
+              New project
+            </Button>
+            <Button icon={Plus} onClick={() => newTask()}>
+              Assign task
+            </Button>
+          </>
+        }
+      />
+
+      {!loading && <LeadSteps projects={myProjects} hasMembers={hasMembers} hasTasks={all.length > 0} />}
+
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard icon={CircleDot} label="Open team tasks" value={lists.open.length} tone="indigo" />
+        <StatCard icon={Hourglass} label="Needs your review" value={review.length} tone="blue" />
+        <StatCard icon={AlertTriangle} label="Overdue" value={lists.overdue.length} tone="rose" />
+        <StatCard icon={CheckCircle2} label="Approved" value={lists.done.length} tone="emerald" />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <Card className={cx(review.length > 0 && 'border-violet-200')}>
+            <div className={cx('flex items-center gap-2 border-b px-4 py-3', review.length ? 'border-violet-100 bg-violet-50/60' : 'border-slate-100')}>
+              <Hourglass className="h-4 w-4 text-violet-600" />
+              <h2 className="font-semibold text-slate-900">Needs your review</h2>
             </div>
-            <div className="flex items-center space-x-3">
-              <div className="text-right">
-                <p className="text-sm font-medium text-gray-900">{user.name}</p>
-                <p className="text-xs text-gray-500">{user.email}</p>
+            {review.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-slate-500">When a member submits a task, it shows up here for you to approve.</p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {review.map((t) => (
+                  <TaskRow key={t._id} task={t} onOpen={openTask} onStatus={setTaskStatus} />
+                ))}
               </div>
-              <span className={`px-3 py-1 text-xs font-semibold rounded-full capitalize ${getRoleBadgeColor(user.role)}`}>
-                {user.role}
-              </span>
+            )}
+          </Card>
+
+          <Card>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
+              <h2 className="font-semibold text-slate-900">Team tasks</h2>
+              <Tabs
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  { value: 'open', label: 'In progress', count: lists.open.length },
+                  { value: 'overdue', label: 'Overdue', count: lists.overdue.length },
+                  { value: 'done', label: 'Approved', count: lists.done.length },
+                ]}
+              />
             </div>
-          </div>
+            {loading && !tasks ? (
+              <div className="space-y-3 p-4">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-12" />
+                ))}
+              </div>
+            ) : lists[tab].length === 0 ? (
+              <EmptyState icon={CheckCircle2} title={tab === 'overdue' ? 'Nothing overdue' : tab === 'done' ? 'Nothing approved yet' : 'No open tasks'} />
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {lists[tab].slice(0, 8).map((t) => (
+                  <TaskRow key={t._id} task={t} onOpen={openTask} onStatus={setTaskStatus} />
+                ))}
+              </div>
+            )}
+            {lists[tab].length > 8 && (
+              <Link to="/tasks" className="block border-t border-slate-100 py-3 text-center text-sm font-medium text-indigo-600 hover:bg-slate-50">
+                View all {lists[tab].length}
+              </Link>
+            )}
+          </Card>
         </div>
 
-        <div className="p-6">
-          {loading ? (
-            <div className="flex justify-center items-center h-64">
-              <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
+        <div className="space-y-6">
+          <ProjectsCard projects={projects} />
+          <Card>
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <h2 className="font-semibold text-slate-900">My team</h2>
+              <Link to="/members" className="text-sm font-medium text-indigo-600 hover:text-indigo-700">
+                Manage
+              </Link>
             </div>
+            {teamLoad.length === 0 ? (
+              <p className="px-4 py-8 text-center text-sm text-slate-500">Add members from a project page.</p>
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {teamLoad.map((r) => (
+                  <li key={r.user._id} className="flex items-center gap-3 px-4 py-2.5">
+                    <Avatar user={r.user} size="sm" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-900">{r.user.name}</span>
+                    <span className="text-xs text-slate-500">
+                      {r.open} open{r.review ? ` · ${r.review} to review` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <ActivityCard activity={activity} />
+        </div>
+      </div>
+    </>
+  );
+};
+
+// ---------------- Team member ----------------
+
+const SECTIONS = [
+  { status: 'pending', title: 'To do', icon: Inbox, empty: 'No new tasks.' },
+  { status: 'in-progress', title: 'In progress', icon: Play, empty: 'Click Start on a task to begin.' },
+  { status: 'review', title: 'Waiting for review', icon: Hourglass, empty: 'Submitted tasks wait here for your team leader.' },
+  { status: 'done', title: 'Approved', icon: CheckCircle2, empty: 'Approved tasks show up here.' },
+];
+
+const MemberDashboard = () => {
+  const { user } = useAuth();
+  const { projects, refreshKey, openTask, setTaskStatus } = useWorkspace();
+  const { data: tasks, loading } = useAsync(() => tasksApi.list().then((r) => r.tasks), [refreshKey]);
+  const { data: activity } = useAsync(() => activityApi.recent(8).then((r) => r.logs), [refreshKey]);
+
+  const mine = useMemo(() => [...(tasks || [])].sort(byDue), [tasks]);
+  const by = (s) => mine.filter((t) => t.status === s);
+  const changes = mine.filter((t) => t.reviewNote && t.status === 'in-progress');
+  const todo = mine.filter((t) => t.status === 'pending' || t.status === 'in-progress').length;
+
+  return (
+    <>
+      <PageHeader
+        title={`${greeting()}, ${user.name.split(' ')[0]}`}
+        description={`${fmtDate(new Date(), 'EEEE, MMMM d')} · ${todo ? `You have ${todo} task${todo === 1 ? '' : 's'} to work on` : "You're all caught up"}`}
+      />
+
+      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard icon={Inbox} label="To do" value={by('pending').length} tone="indigo" />
+        <StatCard icon={Play} label="In progress" value={by('in-progress').length} tone="blue" />
+        <StatCard icon={Hourglass} label="Waiting for review" value={by('review').length} tone="amber" />
+        <StatCard icon={CheckCircle2} label="Approved" value={by('done').length} tone="emerald" />
+      </div>
+
+      {changes.length > 0 && (
+        <Card className="mb-6 border-amber-200">
+          <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50/70 px-4 py-3">
+            <MessageSquareWarning className="h-4 w-4 text-amber-600" />
+            <h2 className="font-semibold text-amber-900">Your team leader asked for changes</h2>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {changes.map((t) => (
+              <div key={t._id}>
+                <TaskRow task={t} onOpen={openTask} onStatus={setTaskStatus} />
+                <ReviewNote task={t} className="mx-4 mb-3" />
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          {loading && !tasks ? (
+            <Card className="space-y-3 p-4">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-12" />
+              ))}
+            </Card>
+          ) : mine.length === 0 ? (
+            <Card>
+              <EmptyState icon={ClipboardList} title="No tasks yet" description="When your team leader assigns you work, it will appear here." />
+            </Card>
           ) : (
-            <>
-              {/* Enhanced Stats Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-xl shadow-lg p-6 border border-blue-200">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-blue-600 text-sm font-medium">Active Projects</p>
-                      <p className="text-3xl font-bold text-blue-900">{stats.totalProjects}</p>
-                      <div className="flex items-center mt-2">
-                        <TrendingUp className="w-4 h-4 text-green-500 mr-1" />
-                        <span className="text-green-500 text-sm">+12%</span>
-                      </div>
-                    </div>
-                    <div className="p-3 bg-blue-500 rounded-full">
-                      <FolderPlus className="w-6 h-6 text-white" />
-                    </div>
+            SECTIONS.map((sec) => {
+              const list = by(sec.status).filter((t) => !(sec.status === 'in-progress' && t.reviewNote));
+              if (sec.status === 'done' && list.length === 0) return null;
+              return (
+                <Card key={sec.status}>
+                  <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+                    <sec.icon className="h-4 w-4 text-slate-400" />
+                    <h2 className="font-semibold text-slate-900">{sec.title}</h2>
+                    <span className="text-sm text-slate-400">{list.length}</span>
                   </div>
-                </div>
-
-                <div className="bg-gradient-to-br from-green-50 to-green-100 rounded-xl shadow-lg p-6 border border-green-200">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-green-600 text-sm font-medium">Total Tasks</p>
-                      <p className="text-3xl font-bold text-green-900">{stats.totalTasks}</p>
-                      <div className="flex items-center mt-2">
-                        <Target className="w-4 h-4 text-blue-500 mr-1" />
-                        <span className="text-blue-500 text-sm">On track</span>
-                      </div>
-                    </div>
-                    <div className="p-3 bg-green-500 rounded-full">
-                      <CheckSquare className="w-6 h-6 text-white" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="bg-gradient-to-br from-yellow-50 to-yellow-100 rounded-xl shadow-lg p-6 border border-yellow-200">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-yellow-600 text-sm font-medium">In Progress</p>
-                      <p className="text-3xl font-bold text-yellow-900">{stats.pendingTasks}</p>
-                      <div className="flex items-center mt-2">
-                        <Clock className="w-4 h-4 text-orange-500 mr-1" />
-                        <span className="text-orange-500 text-sm">Urgent: 3</span>
-                      </div>
-                    </div>
-                    <div className="p-3 bg-yellow-500 rounded-full">
-                      <Clock className="w-6 h-6 text-white" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="bg-gradient-to-br from-purple-50 to-purple-100 rounded-xl shadow-lg p-6 border border-purple-200">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-purple-600 text-sm font-medium">Completed</p>
-                      <p className="text-3xl font-bold text-purple-900">{stats.completedTasks}</p>
-                      <div className="flex items-center mt-2">
-                        <Zap className="w-4 h-4 text-green-500 mr-1" />
-                        <span className="text-green-500 text-sm">
-                          {stats.totalTasks > 0 ? Math.round((stats.completedTasks / stats.totalTasks) * 100) : 0}% rate
-                        </span>
-                      </div>
-                    </div>
-                    <div className="p-3 bg-purple-500 rounded-full">
-                      <TrendingUp className="w-6 h-6 text-white" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Analytics Charts Section */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-                {/* Task Distribution Pie Chart */}
-                <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-                  <div className="flex items-center justify-between mb-6">
-                    <h3 className="text-xl font-semibold text-gray-900">Task Distribution</h3>
-                    <BarChart3 className="w-5 h-5 text-gray-500" />
-                  </div>
-                  <ResponsiveContainer width="100%" height={250}>
-                    <PieChart>
-                      <Pie
-                        data={[
-                          { name: 'Completed', value: stats.completedTasks, color: '#10B981' },
-                          { name: 'In Progress', value: stats.pendingTasks, color: '#F59E0B' },
-                          { name: 'Todo', value: stats.totalTasks - stats.completedTasks - stats.pendingTasks, color: '#6B7280' }
-                        ]}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={60}
-                        outerRadius={100}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {[
-                          { color: '#10B981' },
-                          { color: '#F59E0B' },
-                          { color: '#6B7280' }
-                        ].map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-
-                {/* Productivity Trend */}
-                <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-                  <div className="flex items-center justify-between mb-6">
-                    <h3 className="text-xl font-semibold text-gray-900">Productivity Trend</h3>
-                    <TrendingUp className="w-5 h-5 text-gray-500" />
-                  </div>
-                  <ResponsiveContainer width="100%" height={250}>
-                    <AreaChart
-                      data={[
-                        { name: 'Mon', completed: 4, created: 6 },
-                        { name: 'Tue', completed: 6, created: 8 },
-                        { name: 'Wed', completed: 8, created: 5 },
-                        { name: 'Thu', completed: 5, created: 7 },
-                        { name: 'Fri', completed: 9, created: 4 },
-                        { name: 'Sat', completed: 3, created: 2 },
-                        { name: 'Sun', completed: 2, created: 3 }
-                      ]}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="name" />
-                      <YAxis />
-                      <Tooltip />
-                      <Legend />
-                      <Area type="monotone" dataKey="completed" stackId="1" stroke="#10B981" fill="#10B981" fillOpacity={0.6} />
-                      <Area type="monotone" dataKey="created" stackId="2" stroke="#3B82F6" fill="#3B82F6" fillOpacity={0.6} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Projects and Tasks Overview */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
-                {/* Recent Projects */}
-                <div className="lg:col-span-2 bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-                  <div className="flex justify-between items-center mb-6">
-                    <h3 className="text-xl font-semibold text-gray-900 flex items-center">
-                      <FolderPlus className="w-5 h-5 mr-2 text-blue-600" />
-                      Recent Projects
-                    </h3>
-                    <button
-                      onClick={() => navigate('/projects')}
-                      className="px-4 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors text-sm font-medium"
-                    >
-                      View all
-                    </button>
-                  </div>
-                  
-                  {recentProjects.length === 0 ? (
-                    <div className="text-center py-12">
-                      <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <FolderPlus className="w-8 h-8 text-gray-400" />
-                      </div>
-                      <h4 className="text-lg font-medium text-gray-900 mb-2">No projects yet</h4>
-                      <p className="text-gray-500 mb-4">Create your first project to get started</p>
-                      {(user.role === 'admin' || user.role === 'manager') && (
-                        <button
-                          onClick={() => navigate('/projects')}
-                          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
-                        >
-                          Create Project
-                        </button>
-                      )}
-                    </div>
+                  {list.length === 0 ? (
+                    <p className="px-4 py-5 text-sm text-slate-400">{sec.empty}</p>
                   ) : (
-                    <div className="space-y-4">
-                      {recentProjects.map((project) => (
-                        <div key={project._id} className="group p-4 border-l-4 border-blue-500 bg-gradient-to-r from-blue-50 to-transparent rounded-lg hover:shadow-md transition-all duration-200">
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h4 className="font-semibold text-gray-900 group-hover:text-blue-600 transition-colors">
-                                {project.title}
-                              </h4>
-                              <p className="text-sm text-gray-600 mt-1 line-clamp-2">
-                                {project.description || 'No description available'}
-                              </p>
-                              <div className="flex items-center mt-3 space-x-4 text-xs text-gray-500">
-                                <div className="flex items-center">
-                                  <Users className="w-3 h-3 mr-1" />
-                                  <span>{project.members?.length || 0} members</span>
-                                </div>
-                                {project.deadline && (
-                                  <div className="flex items-center">
-                                    <Calendar className="w-3 h-3 mr-1" />
-                                    <span>Due {new Date(project.deadline).toLocaleDateString()}</span>
-                                  </div>
-                                )}
-                                <div className="flex items-center">
-                                  <div className="w-2 h-2 bg-green-500 rounded-full mr-1"></div>
-                                  <span>Active</span>
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              onClick={() => navigate(`/projects/${project._id}`)}
-                              className="ml-4 px-3 py-1 bg-white border border-gray-200 text-gray-700 rounded-md hover:bg-gray-50 transition-colors text-sm font-medium"
-                            >
-                              Open
-                            </button>
-                          </div>
-                        </div>
+                    <div className="divide-y divide-slate-100">
+                      {(sec.status === 'done' ? list.slice(0, 5) : list).map((t) => (
+                        <TaskRow key={t._id} task={t} onOpen={openTask} onStatus={setTaskStatus} />
                       ))}
                     </div>
                   )}
-                </div>
-
-                {/* Task Priority & Activity */}
-                <div className="space-y-6">
-                  {/* Priority Tasks */}
-                  <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-semibold text-gray-900 flex items-center">
-                        <AlertCircle className="w-4 h-4 mr-2 text-red-500" />
-                        Priority Tasks
-                      </h3>
-                      <button
-                        onClick={() => navigate('/tasks')}
-                        className="text-blue-600 hover:text-blue-700 text-sm font-medium"
-                      >
-                        View all
-                      </button>
-                    </div>
-                    
-                    {recentTasks.length === 0 ? (
-                      <div className="text-center py-8">
-                        <CheckSquare className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-                        <p className="text-gray-500 text-sm">No tasks yet</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {recentTasks.slice(0, 4).map((task) => (
-                          <div key={task._id} className="flex items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
-                            <div className={`w-2 h-2 rounded-full mr-3 ${
-                              task.priority === 'high' ? 'bg-red-500' : 
-                              task.priority === 'medium' ? 'bg-yellow-500' : 'bg-green-500'
-                            }`}></div>
-                            <div className="flex-1 min-w-0">
-                              <h4 className="font-medium text-gray-900 text-sm truncate">{task.title}</h4>
-                              <div className="flex items-center mt-1">
-                                <span className={`px-2 py-0.5 text-xs font-medium rounded capitalize ${getTaskStatusColor(task.status)}`}>
-                                  {task.status}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Recent Activity */}
-                  <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-                    <div className="flex items-center mb-4">
-                      <Activity className="w-4 h-4 mr-2 text-green-500" />
-                      <h3 className="text-lg font-semibold text-gray-900">Recent Activity</h3>
-                    </div>
-                    <div className="space-y-3">
-                      <div className="flex items-center text-sm">
-                        <div className="w-2 h-2 bg-blue-500 rounded-full mr-3"></div>
-                        <span className="text-gray-600">Task "API Integration" completed</span>
-                        <span className="text-gray-400 ml-auto">2h ago</span>
-                      </div>
-                      <div className="flex items-center text-sm">
-                        <div className="w-2 h-2 bg-green-500 rounded-full mr-3"></div>
-                        <span className="text-gray-600">New project "Mobile App" created</span>
-                        <span className="text-gray-400 ml-auto">4h ago</span>
-                      </div>
-                      <div className="flex items-center text-sm">
-                        <div className="w-2 h-2 bg-yellow-500 rounded-full mr-3"></div>
-                        <span className="text-gray-600">Deadline approaching for "Design Review"</span>
-                        <span className="text-gray-400 ml-auto">6h ago</span>
-                      </div>
-                      <div className="flex items-center text-sm">
-                        <div className="w-2 h-2 bg-purple-500 rounded-full mr-3"></div>
-                        <span className="text-gray-600">Team member joined project</span>
-                        <span className="text-gray-400 ml-auto">8h ago</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick Actions */}
-              <div className="bg-white rounded-lg shadow-md border border-gray-200 p-6">
-                <h3 className="text-xl font-semibold text-gray-900 mb-6">Quick Actions</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {(user.role === 'admin' || user.role === 'manager') && (
-                    <button
-                      onClick={() => navigate('/projects')}
-                      className="p-4 text-left bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
-                    >
-                      <FolderPlus className="w-8 h-8 text-blue-600 mb-3" />
-                      <div className="font-medium text-blue-900">Create Project</div>
-                      <div className="text-sm text-blue-700">Start a new project</div>
-                    </button>
-                  )}
-                  
-                  <button
-                    onClick={() => navigate('/tasks')}
-                    className="p-4 text-left bg-green-50 hover:bg-green-100 rounded-lg transition-colors"
-                  >
-                    <CheckSquare className="w-8 h-8 text-green-600 mb-3" />
-                    <div className="font-medium text-green-900">Add Task</div>
-                    <div className="text-sm text-green-700">Create a new task</div>
-                  </button>
-                  
-                  <button
-                    onClick={() => navigate('/kanban')}
-                    className="p-4 text-left bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors"
-                  >
-                    <Calendar className="w-8 h-8 text-purple-600 mb-3" />
-                    <div className="font-medium text-purple-900">Kanban Board</div>
-                    <div className="text-sm text-purple-700">Drag & drop tasks</div>
-                  </button>
-
-                  <button
-                    onClick={() => navigate('/calendar-view')}
-                    className="p-4 text-left bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
-                  >
-                    <Calendar className="w-8 h-8 text-indigo-600 mb-3" />
-                    <div className="font-medium text-indigo-900">Calendar View</div>
-                    <div className="text-sm text-indigo-700">View deadlines</div>
-                  </button>
-
-                  {(user.role === 'admin' || user.role === 'manager') && (
-                    <button
-                      onClick={() => navigate('/analytics')}
-                      className="p-4 text-left bg-yellow-50 hover:bg-yellow-100 rounded-lg transition-colors"
-                    >
-                      <BarChart3 className="w-8 h-8 text-yellow-600 mb-3" />
-                      <div className="font-medium text-yellow-900">Analytics</div>
-                      <div className="text-sm text-yellow-700">View reports</div>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </>
+                </Card>
+              );
+            })
           )}
         </div>
+        <div className="space-y-6">
+          <ProjectsCard projects={projects} />
+          <ActivityCard activity={activity} />
+        </div>
       </div>
-    </div>
+    </>
   );
+};
+
+const Dashboard = () => {
+  const { user } = useAuth();
+  return isLead(user) ? <LeadDashboard /> : <MemberDashboard />;
 };
 
 export default Dashboard;

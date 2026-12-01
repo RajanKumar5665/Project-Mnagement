@@ -1,0 +1,113 @@
+// TaskFlow - data model (MongoDB / Mongoose)
+// Paste into eraser.io -> new diagram -> "Entity Relationship" -> code editor
+// Enums:
+//   users.role       : admin | manager | member   (manager = team leader)
+//   projects.status  : not started | in progress | completed
+//   tasks.status     : pending | in-progress | review | done
+//   tasks.priority   : low | medium | high
+// milestones and comments are embedded sub-documents (stored inside projects / tasks)
+// Every collection also has createdAt / updatedAt (Mongoose timestamps)
+
+title TaskFlow Data Model
+
+users [icon: user, color: blue] {
+  _id ObjectId pk
+  name string
+  email string
+  password string
+  role string
+  title string
+  isActive boolean
+  lastLogin date
+  createdBy ObjectId
+  projects ObjectId[]
+  createdAt date
+  updatedAt date
+}
+
+projects [icon: folder, color: purple] {
+  _id ObjectId pk
+  title string
+  description string
+  createdBy ObjectId
+  members ObjectId[]
+  tasks ObjectId[]
+  status string
+  color string
+  startDate date
+  deadline date
+  milestones Milestone[]
+  createdAt date
+  updatedAt date
+}
+
+milestones [icon: flag, color: orange] {
+  _id ObjectId pk
+  title string
+  dueDate date
+  done boolean
+  doneAt date
+}
+
+tasks [icon: check-square, color: green] {
+  _id ObjectId pk
+  title string
+  description string
+  projectId ObjectId
+  assignedTo ObjectId
+  createdBy ObjectId
+  status string
+  priority string
+  deadline date
+  completedAt date
+  submittedAt date
+  reviewNote string
+  reviewedBy ObjectId
+  reviewedAt date
+  comments Comment[]
+  createdAt date
+  updatedAt date
+}
+
+comments [icon: message-square, color: teal] {
+  _id ObjectId pk
+  text string
+  createdBy ObjectId
+  createdAt date
+  updatedAt date
+}
+
+activitylogs [icon: activity, color: gray] {
+  _id ObjectId pk
+  action string
+  userId ObjectId
+  projectId ObjectId
+  taskId ObjectId
+  createdAt date
+  updatedAt date
+}
+
+// Users - team structure
+users.createdBy > users._id
+
+// Projects
+projects.createdBy > users._id
+projects.members <> users._id
+users.projects <> projects._id
+projects.tasks < tasks._id
+projects.milestones < milestones._id
+
+// Tasks
+tasks.projectId > projects._id
+tasks.assignedTo > users._id
+tasks.createdBy > users._id
+tasks.reviewedBy > users._id
+tasks.comments < comments._id
+
+// Comments
+comments.createdBy > users._id
+
+// Activity log
+activitylogs.userId > users._id
+activitylogs.projectId > projects._id
+activitylogs.taskId > tasks._id

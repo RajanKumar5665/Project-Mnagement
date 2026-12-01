@@ -1,546 +1,266 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
-import taskService from '../services/taskService';
-import projectService from '../services/projectService';
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  Legend, 
-  ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
-  LineChart,
-  Line,
-  Area,
-  AreaChart,
-  RadialBarChart,
-  RadialBar
-} from 'recharts';
-import { 
-  TrendingUp, 
-  Users, 
-  Clock, 
-  Target,
-  Award,
-  Activity,
-  Calendar,
-  Download,
-  Filter
-} from 'lucide-react';
-import Sidebar from '../components/Sidebar';
+import { useMemo, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { eachWeekOfInterval, endOfWeek, format, isWithinInterval, subWeeks } from 'date-fns';
+import { AlertTriangle, BarChart3, CheckCircle2, FolderKanban, ListChecks } from 'lucide-react';
+import { tasksApi } from '../lib/api';
+import { useWorkspace } from '../context/WorkspaceContext';
+import useAsync from '../hooks/useAsync';
+import { PRIORITY, PRIORITY_ORDER, TASK_STATUS, TASK_STATUS_ORDER, isOverdue } from '../lib/constants';
+import { Avatar, Card, EmptyState, PageHeader, PageLoader, ProgressBar, Select, StatCard } from '../components/ui';
 
-const Analytics = () => {
-  const { user } = useAuth();
-  const [tasks, setTasks] = useState([]);
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedPeriod, setSelectedPeriod] = useState('month');
-  const [analytics, setAnalytics] = useState({
-    taskCompletion: [],
-    projectProgress: [],
-    teamPerformance: [],
-    productivity: [],
-    statusDistribution: [],
-    priorityBreakdown: []
-  });
+// Chart series colors (validated for color-vision deficiency and contrast on white)
+const SERIES = { pending: '#d97706', 'in-progress': '#1d4ed8', review: '#a855f7', done: '#059669' };
+const SINGLE = '#4f46e5';
+const AXIS = { fontSize: 12, fill: '#64748b' };
 
-  const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#06B6D4'];
-
-  useEffect(() => {
-    fetchAnalyticsData();
-  }, [selectedPeriod]);
-
-  const fetchAnalyticsData = async () => {
-    try {
-      setLoading(true);
-      
-      // Fetch projects
-      const projectsResponse = await projectService.getUserProjects();
-      let allProjects = [];
-      if (projectsResponse.success) {
-        allProjects = projectsResponse.projects;
-        setProjects(allProjects);
-      }
-
-      // Fetch all tasks
-      let allTasks = [];
-      for (const project of allProjects) {
-        try {
-          const tasksResponse = await taskService.getProjectTasks(project._id);
-          if (tasksResponse.success) {
-            allTasks.push(...tasksResponse.tasks.map(task => ({ 
-              ...task, 
-              projectTitle: project.title 
-            })));
-          }
-        } catch (error) {
-          console.error(`Failed to fetch tasks for project ${project._id}`);
-        }
-      }
-
-      setTasks(allTasks);
-      generateAnalytics(allTasks, allProjects);
-    } catch (error) {
-      console.error('Failed to fetch analytics data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const generateAnalytics = (tasks, projects) => {
-    // Task Status Distribution
-    const statusCounts = tasks.reduce((acc, task) => {
-      acc[task.status] = (acc[task.status] || 0) + 1;
-      return acc;
-    }, {});
-
-    const statusDistribution = Object.entries(statusCounts).map(([status, count]) => ({
-      name: status.charAt(0).toUpperCase() + status.slice(1),
-      value: count,
-      percentage: ((count / tasks.length) * 100).toFixed(1)
-    }));
-
-    // Priority Breakdown
-    const priorityCounts = tasks.reduce((acc, task) => {
-      const priority = task.priority || 'none';
-      acc[priority] = (acc[priority] || 0) + 1;
-      return acc;
-    }, {});
-
-    const priorityBreakdown = Object.entries(priorityCounts).map(([priority, count]) => ({
-      name: priority.charAt(0).toUpperCase() + priority.slice(1),
-      value: count
-    }));
-
-    // Weekly Productivity (mock data for demo)
-    const productivity = [
-      { week: 'Week 1', completed: 12, created: 15, efficiency: 80 },
-      { week: 'Week 2', completed: 18, created: 20, efficiency: 90 },
-      { week: 'Week 3', completed: 15, created: 18, efficiency: 83 },
-      { week: 'Week 4', completed: 22, created: 25, efficiency: 88 }
-    ];
-
-    // Project Progress
-    const projectProgress = projects.map(project => {
-      const projectTasks = tasks.filter(task => task.project === project._id);
-      const completedTasks = projectTasks.filter(task => task.status === 'done');
-      const progress = projectTasks.length > 0 ? (completedTasks.length / projectTasks.length) * 100 : 0;
-      
-      return {
-        name: project.title,
-        progress: Math.round(progress),
-        total: projectTasks.length,
-        completed: completedTasks.length
-      };
-    });
-
-    // Team Performance (mock data)
-    const teamPerformance = [
-      { member: 'Alice Johnson', completed: 28, inProgress: 5, efficiency: 92 },
-      { member: 'Bob Smith', completed: 24, inProgress: 8, efficiency: 86 },
-      { member: 'Carol Wilson', completed: 31, inProgress: 3, efficiency: 95 },
-      { member: 'David Brown', completed: 19, inProgress: 6, efficiency: 79 }
-    ];
-
-    // Task Completion Trend
-    const taskCompletion = [
-      { date: '2024-01-01', completed: 5, created: 8 },
-      { date: '2024-01-02', completed: 7, created: 6 },
-      { date: '2024-01-03', completed: 9, created: 10 },
-      { date: '2024-01-04', completed: 6, created: 7 },
-      { date: '2024-01-05', completed: 11, created: 9 },
-      { date: '2024-01-06', completed: 8, created: 5 },
-      { date: '2024-01-07', completed: 4, created: 6 }
-    ];
-
-      setAnalytics({
-      statusDistribution,
-      priorityBreakdown,
-      productivity,
-      projectProgress,
-      teamPerformance,
-      taskCompletion
-    });
-  };
-
-  const StatCard = ({ title, value, change, icon: Icon, color }) => (
-    <div className="bg-white rounded-xl shadow-lg p-6 border border-gray-200">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-gray-600 text-sm font-medium">{title}</p>
-          <p className="text-3xl font-bold text-gray-900">{value}</p>
-          {change && (
-            <div className="flex items-center mt-2">
-              <TrendingUp className={`w-4 h-4 mr-1 ${change > 0 ? 'text-green-500' : 'text-red-500'}`} />
-              <span className={`text-sm ${change > 0 ? 'text-green-500' : 'text-red-500'}`}>
-                {change > 0 ? '+' : ''}{change}%
-              </span>
-            </div>
-          )}
-        </div>
-        <div className={`p-3 rounded-full ${color}`}>
-          <Icon className="w-6 h-6 text-white" />
-        </div>
+const ChartCard = ({ title, description, children, legend }) => (
+  <Card className="p-5">
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+      <div>
+        <h2 className="font-semibold text-slate-900">{title}</h2>
+        {description && <p className="text-sm text-slate-500">{description}</p>}
       </div>
+      {legend}
+    </div>
+    {children}
+  </Card>
+);
+
+const StatusLegend = () => (
+  <div className="flex flex-wrap gap-3 text-xs text-slate-600">
+    {TASK_STATUS_ORDER.map((s) => (
+      <span key={s} className="inline-flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 rounded-sm" style={{ background: SERIES[s] }} />
+        {TASK_STATUS[s].label}
+      </span>
+    ))}
+  </div>
+);
+
+const ChartTooltip = ({ active, payload, label }) => {
+  if (!active || !payload?.length) return null;
+  const total = payload.reduce((a, p) => a + (p.value || 0), 0);
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs shadow-pop">
+      <p className="mb-1 font-semibold text-slate-900">{label}</p>
+      {payload.map((p) => (
+        <p key={p.dataKey} className="flex items-center justify-between gap-4 text-slate-600">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-sm" style={{ background: p.color || p.fill }} />
+            {p.name}
+          </span>
+          <span className="font-medium text-slate-900">{p.value}</span>
+        </p>
+      ))}
+      {payload.length > 1 && <p className="mt-1 border-t border-slate-100 pt-1 text-right font-medium text-slate-900">Total {total}</p>}
     </div>
   );
+};
 
-  const getProgressBarColor = (rate) => {
-    if (rate >= 80) return 'bg-green-500';
-    if (rate >= 60) return 'bg-yellow-500';
-    return 'bg-red-500';
-  };
+const Analytics = () => {
+  const { projects, refreshKey } = useWorkspace();
+  const [projectId, setProjectId] = useState('');
+  const { data: allTasks } = useAsync(() => tasksApi.list().then((r) => r.tasks), [refreshKey]);
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'completed':
-        return 'text-green-600';
-      case 'active':
-        return 'text-blue-600';
-      case 'on-hold':
-        return 'text-yellow-600';
-      default:
-        return 'text-gray-600';
-    }
-  };
+  const tasks = useMemo(() => (allTasks || []).filter((t) => !projectId || t.projectId?._id === projectId), [allTasks, projectId]);
+
+  const kpis = useMemo(() => {
+    const done = tasks.filter((t) => t.status === 'done').length;
+    return {
+      total: tasks.length,
+      done,
+      rate: tasks.length ? Math.round((done / tasks.length) * 100) : 0,
+      overdue: tasks.filter(isOverdue).length,
+      activeProjects: projects.filter((p) => p.status !== 'completed').length,
+    };
+  }, [tasks, projects]);
+
+  const byProject = useMemo(
+    () =>
+      projects
+        .filter((p) => !projectId || p._id === projectId)
+        .map((p) => {
+          const pt = tasks.filter((t) => t.projectId?._id === p._id);
+          return {
+            name: p.title.length > 22 ? `${p.title.slice(0, 21)}…` : p.title,
+            pending: pt.filter((t) => t.status === 'pending').length,
+            'in-progress': pt.filter((t) => t.status === 'in-progress').length,
+            review: pt.filter((t) => t.status === 'review').length,
+            done: pt.filter((t) => t.status === 'done').length,
+            total: pt.length,
+          };
+        })
+        .filter((p) => p.total > 0)
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 10),
+    [projects, tasks, projectId]
+  );
+
+  const weekly = useMemo(() => {
+    const now = new Date();
+    return eachWeekOfInterval({ start: subWeeks(now, 7), end: now }, { weekStartsOn: 1 }).map((start) => {
+      const range = { start, end: endOfWeek(start, { weekStartsOn: 1 }) };
+      return {
+        week: format(start, 'MMM d'),
+        Completed: tasks.filter((t) => t.status === 'done' && isWithinInterval(new Date(t.completedAt || t.updatedAt), range)).length,
+      };
+    });
+  }, [tasks]);
+
+  const priorities = useMemo(() => {
+    const open = tasks.filter((t) => t.status !== 'done');
+    return PRIORITY_ORDER.map((p) => ({ key: p, count: open.filter((t) => t.priority === p).length, total: open.length }));
+  }, [tasks]);
+
+  const workload = useMemo(() => {
+    const map = new Map();
+    tasks.forEach((t) => {
+      if (!t.assignedTo) return;
+      const row = map.get(t.assignedTo._id) || { user: t.assignedTo, pending: 0, 'in-progress': 0, review: 0, done: 0, overdue: 0, total: 0 };
+      row[t.status] += 1;
+      row.total += 1;
+      if (isOverdue(t)) row.overdue += 1;
+      map.set(t.assignedTo._id, row);
+    });
+    return [...map.values()].sort((a, b) => b.total - b.done - (a.total - a.done));
+  }, [tasks]);
+
+  if (!allTasks) return <PageLoader />;
 
   return (
-    <div className="flex h-screen bg-gray-50">
-      <Sidebar />
-      
-      <div className="flex-1 overflow-auto">
-        {/* Header */}
-        <div className="bg-white shadow-sm border-b border-gray-200 p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900 flex items-center">
-                <Activity className="w-6 h-6 mr-2 text-blue-600" />
-                Analytics & Reports
-              </h1>
-              <p className="text-gray-600">Comprehensive insights into team performance and project progress</p>
-            </div>
-            
-            <div className="flex items-center space-x-4">
-              <select
-                value={selectedPeriod}
-                onChange={(e) => setSelectedPeriod(e.target.value)}
-                className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              >
-                <option value="week">This Week</option>
-                <option value="month">This Month</option>
-                <option value="quarter">This Quarter</option>
-                <option value="year">This Year</option>
-              </select>
-              
-              <button className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium flex items-center">
-                <Download className="w-4 h-4 mr-2" />
-                Export Report
-              </button>
-            </div>
+    <>
+      <PageHeader
+        title="Analytics"
+        description="How work is progressing across your projects."
+        actions={
+          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="w-56">
+            <option value="">All projects</option>
+            {projects.map((p) => (
+              <option key={p._id} value={p._id}>
+                {p.title}
+              </option>
+            ))}
+          </Select>
+        }
+      />
+
+      {tasks.length === 0 ? (
+        <Card>
+          <EmptyState icon={BarChart3} title="No data yet" description="Charts appear once your projects have some tasks." />
+        </Card>
+      ) : (
+        <>
+          <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <StatCard icon={ListChecks} label="Total tasks" value={kpis.total} tone="indigo" />
+            <StatCard icon={CheckCircle2} label="Completion rate" value={`${kpis.rate}%`} hint={`${kpis.done} done`} tone="emerald" />
+            <StatCard icon={AlertTriangle} label="Overdue" value={kpis.overdue} tone="rose" />
+            <StatCard icon={FolderKanban} label="Active projects" value={kpis.activeProjects} tone="blue" />
           </div>
-        </div>
 
-        <div className="p-6">
-          {loading ? (
-            <div className="flex justify-center items-center h-64">
-              <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* Overview Stats */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <div className="flex items-center">
-                    <div className="p-3 bg-blue-100 rounded-lg">
-                      <Target className="w-6 h-6 text-blue-600" />
-                    </div>
-                    <div className="ml-4">
-                      <h3 className="text-lg font-semibold text-gray-900">Total Projects</h3>
-                      <p className="text-3xl font-bold text-blue-600">{analytics.overview.totalProjects}</p>
-                      <p className="text-sm text-gray-500">
-                        {analytics.overview.activeProjects} active, {analytics.overview.completedProjects} completed
-                      </p>
-                    </div>
-                  </div>
-                </div>
+          <div className="mb-6 grid gap-6 lg:grid-cols-2">
+            <ChartCard title="Tasks by project" description="Split by status" legend={<StatusLegend />}>
+              <ResponsiveContainer width="100%" height={Math.max(180, byProject.length * 44 + 40)}>
+                <BarChart data={byProject} layout="vertical" margin={{ left: 0, right: 16, top: 4, bottom: 4 }} barCategoryGap={10}>
+                  <CartesianGrid horizontal={false} stroke="#f1f5f9" />
+                  <XAxis type="number" allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
+                  <YAxis type="category" dataKey="name" width={130} tick={AXIS} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                  {TASK_STATUS_ORDER.map((s, i) => (
+                    <Bar
+                      key={s}
+                      dataKey={s}
+                      name={TASK_STATUS[s].label}
+                      stackId="a"
+                      fill={SERIES[s]}
+                      stroke="#fff"
+                      strokeWidth={2}
+                      maxBarSize={22}
+                      isAnimationActive={false}
+                      radius={i === TASK_STATUS_ORDER.length - 1 ? [0, 4, 4, 0] : 0}
+                    />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
 
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <div className="flex items-center">
-                    <div className="p-3 bg-green-100 rounded-lg">
-                      <CheckCircle className="w-6 h-6 text-green-600" />
-                    </div>
-                    <div className="ml-4">
-                      <h3 className="text-lg font-semibold text-gray-900">Tasks Completed</h3>
-                      <p className="text-3xl font-bold text-green-600">{analytics.overview.completedTasks}</p>
-                      <p className="text-sm text-gray-500">
-                        of {analytics.overview.totalTasks} total tasks
-                      </p>
-                    </div>
-                  </div>
-                </div>
+            <ChartCard title="Completed per week" description="Tasks marked done, last 8 weeks">
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={weekly} margin={{ left: -20, right: 8, top: 16, bottom: 4 }}>
+                  <CartesianGrid vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="week" tick={AXIS} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip />} cursor={{ fill: '#f1f5f9' }} />
+                  <Bar dataKey="Completed" isAnimationActive={false} fill={SINGLE} radius={[4, 4, 0, 0]} maxBarSize={28} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+          </div>
 
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <div className="flex items-center">
-                    <div className="p-3 bg-yellow-100 rounded-lg">
-                      <Activity className="w-6 h-6 text-yellow-600" />
+          <div className="grid gap-6 lg:grid-cols-3">
+            <ChartCard title="Open tasks by priority">
+              <div className="space-y-4">
+                {priorities.map((p) => (
+                  <div key={p.key}>
+                    <div className="mb-1.5 flex justify-between text-sm">
+                      <span className="text-slate-700">{PRIORITY[p.key].label}</span>
+                      <span className="font-medium text-slate-900">{p.count}</span>
                     </div>
-                    <div className="ml-4">
-                      <h3 className="text-lg font-semibold text-gray-900">In Progress</h3>
-                      <p className="text-3xl font-bold text-yellow-600">{analytics.overview.inProgressTasks}</p>
-                      <p className="text-sm text-gray-500">
-                        {analytics.overview.pendingTasks} pending
-                      </p>
-                    </div>
+                    <ProgressBar value={p.total ? (p.count / p.total) * 100 : 0} color={PRIORITY[p.key].color} />
                   </div>
-                </div>
-
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <div className="flex items-center">
-                    <div className="p-3 bg-red-100 rounded-lg">
-                      <AlertCircle className="w-6 h-6 text-red-600" />
-                    </div>
-                    <div className="ml-4">
-                      <h3 className="text-lg font-semibold text-gray-900">Overdue Tasks</h3>
-                      <p className="text-3xl font-bold text-red-600">{analytics.overview.overdueTasks}</p>
-                      <p className="text-sm text-gray-500">
-                        {analytics.productivity.overdueRate}% of total
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                ))}
               </div>
+            </ChartCard>
 
-              {/* Productivity Metrics */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <h3 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
-                    <TrendingUp className="w-6 h-6 mr-2 text-green-600" />
-                    Completion Rate
-                  </h3>
-                  <div className="text-center">
-                    <div className="text-4xl font-bold text-green-600 mb-2">
-                      {analytics.productivity.completionRate}%
-                    </div>
-                    <div className="w-full bg-gray-200 rounded-full h-3">
-                      <div
-                        className={`h-3 rounded-full ${getProgressBarColor(analytics.productivity.completionRate)}`}
-                        style={{ width: `${analytics.productivity.completionRate}%` }}
-                      ></div>
-                    </div>
-                    <p className="text-sm text-gray-500 mt-2">
-                      {analytics.overview.completedTasks} of {analytics.overview.totalTasks} tasks completed
-                    </p>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <h3 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
-                    <Activity className="w-6 h-6 mr-2 text-blue-600" />
-                    Avg Tasks per Project
-                  </h3>
-                  <div className="text-center">
-                    <div className="text-4xl font-bold text-blue-600 mb-2">
-                      {analytics.productivity.averageTasksPerProject}
-                    </div>
-                    <p className="text-sm text-gray-500">
-                      Total: {analytics.overview.totalTasks} tasks across {analytics.overview.totalProjects} projects
-                    </p>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <h3 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
-                    <AlertCircle className="w-6 h-6 mr-2 text-red-600" />
-                    Overdue Rate
-                  </h3>
-                  <div className="text-center">
-                    <div className="text-4xl font-bold text-red-600 mb-2">
-                      {analytics.productivity.overdueRate}%
-                    </div>
-                    <p className="text-sm text-gray-500">
-                      {analytics.overview.overdueTasks} overdue of {analytics.overview.totalTasks} total tasks
-                    </p>
-                  </div>
-                </div>
+            <Card className="overflow-hidden lg:col-span-2">
+              <div className="border-b border-slate-100 px-5 py-4">
+                <h2 className="font-semibold text-slate-900">Team workload</h2>
+                <p className="text-sm text-slate-500">Tasks per person, busiest first</p>
               </div>
-
-              {/* Charts Row */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* Task Status Distribution */}
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <h3 className="text-xl font-semibold text-gray-900 mb-6 flex items-center">
-                    <PieChart className="w-6 h-6 mr-2 text-purple-600" />
-                    Task Status Distribution
-                  </h3>
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center">
-                        <div className="w-4 h-4 bg-green-500 rounded mr-3"></div>
-                        <span className="text-sm font-medium">Completed</span>
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {analytics.tasksByStatus.done} ({analytics.overview.totalTasks > 0 ? Math.round((analytics.tasksByStatus.done / analytics.overview.totalTasks) * 100) : 0}%)
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center">
-                        <div className="w-4 h-4 bg-yellow-500 rounded mr-3"></div>
-                        <span className="text-sm font-medium">In Progress</span>
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {analytics.tasksByStatus['in-progress']} ({analytics.overview.totalTasks > 0 ? Math.round((analytics.tasksByStatus['in-progress'] / analytics.overview.totalTasks) * 100) : 0}%)
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center">
-                        <div className="w-4 h-4 bg-gray-500 rounded mr-3"></div>
-                        <span className="text-sm font-medium">Pending</span>
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {analytics.tasksByStatus.pending} ({analytics.overview.totalTasks > 0 ? Math.round((analytics.tasksByStatus.pending / analytics.overview.totalTasks) * 100) : 0}%)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Task Priority Distribution */}
-                <div className="bg-white rounded-lg shadow-md p-6 border border-gray-200">
-                  <h3 className="text-xl font-semibold text-gray-900 mb-6 flex items-center">
-                    <BarChart3 className="w-6 h-6 mr-2 text-orange-600" />
-                    Task Priority Distribution
-                  </h3>
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center">
-                        <div className="w-4 h-4 bg-red-500 rounded mr-3"></div>
-                        <span className="text-sm font-medium">High Priority</span>
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {analytics.tasksByPriority.high} ({analytics.overview.totalTasks > 0 ? Math.round((analytics.tasksByPriority.high / analytics.overview.totalTasks) * 100) : 0}%)
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center">
-                        <div className="w-4 h-4 bg-yellow-500 rounded mr-3"></div>
-                        <span className="text-sm font-medium">Medium Priority</span>
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {analytics.tasksByPriority.medium} ({analytics.overview.totalTasks > 0 ? Math.round((analytics.tasksByPriority.medium / analytics.overview.totalTasks) * 100) : 0}%)
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center">
-                        <div className="w-4 h-4 bg-green-500 rounded mr-3"></div>
-                        <span className="text-sm font-medium">Low Priority</span>
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {analytics.tasksByPriority.low} ({analytics.overview.totalTasks > 0 ? Math.round((analytics.tasksByPriority.low / analytics.overview.totalTasks) * 100) : 0}%)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Project Performance Table */}
-              <div className="bg-white rounded-lg shadow-md border border-gray-200">
-                <div className="p-6 border-b border-gray-200">
-                  <h3 className="text-xl font-semibold text-gray-900 flex items-center">
-                    <Target className="w-6 h-6 mr-2 text-blue-600" />
-                    Project Performance
-                  </h3>
-                </div>
-                <div className="overflow-x-auto">
-                  {analytics.projectStats.length === 0 ? (
-                    <div className="p-8 text-center">
-                      <Target className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-                      <p className="text-gray-500">No projects found</p>
-                    </div>
-                  ) : (
-                    <table className="min-w-full divide-y divide-gray-200">
-                      <thead className="bg-gray-50">
-                        <tr>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Project
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Tasks
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Completed
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Overdue
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Progress
-                          </th>
-                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                            Deadline
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-white divide-y divide-gray-200">
-                        {analytics.projectStats.map((project) => (
-                          <tr key={project.id} className="hover:bg-gray-50">
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="text-sm font-medium text-gray-900">{project.title}</div>
-                              <div className={`text-sm capitalize ${getStatusColor(project.status)}`}>
-                                {project.status}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                              {project.totalTasks}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                              {project.completedTasks}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              {project.overdueTasks > 0 ? (
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                                  {project.overdueTasks} overdue
-                                </span>
-                              ) : (
-                                <span className="text-sm text-gray-500">None</span>
-                              )}
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap">
-                              <div className="flex items-center">
-                                <div className="w-16 bg-gray-200 rounded-full h-2 mr-3">
-                                  <div
-                                    className={`h-2 rounded-full ${getProgressBarColor(project.completionRate)}`}
-                                    style={{ width: `${project.completionRate}%` }}
-                                  ></div>
-                                </div>
-                                <span className="text-sm text-gray-900">{project.completionRate}%</span>
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                              {project.deadline ? (
-                                <div className="flex items-center">
-                                  <Calendar className="w-4 h-4 mr-2 text-gray-400" />
-                                  {new Date(project.deadline).toLocaleDateString()}
-                                </div>
-                              ) : (
-                                <span className="text-gray-500">No deadline</span>
-                              )}
-                            </td>
-                          </tr>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50/80 text-xs uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-5 py-2.5 text-left font-medium">Person</th>
+                      {TASK_STATUS_ORDER.map((s) => (
+                        <th key={s} className="px-3 py-2.5 text-right font-medium">
+                          {TASK_STATUS[s].label}
+                        </th>
+                      ))}
+                      <th className="px-3 py-2.5 text-right font-medium">Overdue</th>
+                      <th className="w-40 px-5 py-2.5 text-left font-medium">Completion</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {workload.map((w) => (
+                      <tr key={w.user._id}>
+                        <td className="px-5 py-3">
+                          <span className="flex items-center gap-2 font-medium text-slate-900">
+                            <Avatar user={w.user} size="xs" />
+                            {w.user.name}
+                          </span>
+                        </td>
+                        {TASK_STATUS_ORDER.map((s) => (
+                          <td key={s} className="px-3 py-3 text-right tabular-nums text-slate-700">
+                            {w[s]}
+                          </td>
                         ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
+                        <td className={`px-3 py-3 text-right tabular-nums ${w.overdue ? 'font-medium text-rose-600' : 'text-slate-400'}`}>{w.overdue}</td>
+                        <td className="px-5 py-3">
+                          <div className="flex items-center gap-2">
+                            <ProgressBar value={(w.done / w.total) * 100} color={SERIES.done} className="h-1.5" />
+                            <span className="w-9 text-right text-xs tabular-nums text-slate-500">{Math.round((w.done / w.total) * 100)}%</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+            </Card>
+          </div>
+        </>
+      )}
+    </>
   );
 };
 

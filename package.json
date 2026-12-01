@@ -5,8 +5,11 @@
   "main": "index.js",
   "scripts": {
     "start": "node backend/index.js",
+    "dev": "nodemon backend/index.js",
+    "client": "npm run dev --prefix frontend",
+    "dev:all": "concurrently -n api,web -c blue,magenta \"npm run dev\" \"npm run client\"",
     "build": "npm install && npm install --prefix frontend && npm run build --prefix frontend",
-    "dev": "nodemon backend/index.js"
+    "make-admin": "node backend/scripts/make-admin.js"
   },
   "keywords": [],
   "author": "",
@@ -20,11 +23,20 @@
     "express": "^5.1.0",
     "express-validator": "^7.2.1",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.18.2"
+    "mongoose": "^8.18.2",
+    "nodemailer": "^10.6.2"
   },
   "devDependencies": {
+    "concurrently": "^9.2.5",
     "eslint": "^9.36.0",
     "nodemon": "^3.1.10",
     "prettier": "^3.6.2"
+  },
+  "nodemonConfig": {
+    "watch": [
+      "backend",
+      ".env"
+    ],
+    "ext": "js,json,env"
   }
 }

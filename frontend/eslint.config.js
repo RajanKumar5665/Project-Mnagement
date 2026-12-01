@@ -23,7 +23,9 @@ export default defineConfig([
       },
     },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]' }],
+      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', argsIgnorePattern: '^[A-Z_]' }],
+      // Context files export a hook next to their provider; ui.jsx exports a tiny helper
+      'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
     },
   },
 ])

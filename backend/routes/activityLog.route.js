@@ -1,13 +1,15 @@
 import express from 'express';
-import { logActivity, getProjectActivityLogs } from '../controllers/activitylog.controller.js';
+import { body, param } from 'express-validator';
+import { logActivity, getProjectActivityLogs, getRecentActivity } from '../controllers/activitylog.controller.js';
 import { protect } from '../middlewares/auth.middlware.js';
+import { validate } from '../middlewares/error.middleware.js';
 
 const router = express.Router();
 
-// Log user activity
-router.post('/log', protect, logActivity);
+router.use(protect);
 
-// Get activity logs for a project
-router.get('/project/:projectId', protect, getProjectActivityLogs);
+router.post('/log', [body('action').trim().notEmpty().withMessage('Action is required')], validate, logActivity);
+router.get('/recent', getRecentActivity);
+router.get('/project/:projectId', [param('projectId').isMongoId().withMessage('Invalid project id')], validate, getProjectActivityLogs);
 
 export default router;

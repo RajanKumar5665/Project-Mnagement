@@ -1,47 +1,79 @@
 import express from 'express';
-import { body } from 'express-validator';
-import { createTask, getProjectTasks, updateTask, deleteTask, updateTaskStatus, addCommentToTask, getMyTasks } from '../controllers/task.controller.js';
+import { body, param } from 'express-validator';
+import {
+  createTask,
+  getAllTasks,
+  getProjectTasks,
+  getMyTasks,
+  getTaskById,
+  updateTask,
+  deleteTask,
+  updateTaskStatus,
+  reviewTask,
+  addCommentToTask,
+  deleteComment,
+} from '../controllers/task.controller.js';
 import { protect } from '../middlewares/auth.middlware.js';
+import { validate } from '../middlewares/error.middleware.js';
 
 const router = express.Router();
 
-//create task
-router.post('/create', protect, [
-    body('title').notEmpty().withMessage('Title is required'),
-    body('assignedTo').notEmpty().withMessage('Assigned User ID is required'),
-    body('projectId').notEmpty().withMessage('Project ID is required'),
-    body('status').optional().isIn(['pending', 'in-progress', 'done']).withMessage('Status must be pending, in-progress, or done'),
-    body('priority').optional().isIn(['low', 'medium', 'high']).withMessage('Priority must be low, medium, or high'),
-    body('dueDate').optional().isISO8601().toDate().withMessage('Due Date must be a valid date')
-], createTask);
+const STATUSES = ['pending', 'in-progress', 'review', 'done'];
+const PRIORITIES = ['low', 'medium', 'high'];
+const taskId = param('taskId').isMongoId().withMessage('Invalid task id');
 
-//get tasks for a project
-router.get('/project/:projectId', protect, getProjectTasks);
+const optionalFields = () => [
+  body('description').optional().isString(),
+  body('status').optional().isIn(STATUSES).withMessage('Invalid status'),
+  body('priority').optional().isIn(PRIORITIES).withMessage('Priority must be low, medium, or high'),
+  body('deadline').optional({ values: 'falsy' }).isISO8601().withMessage('Deadline must be a valid date').toDate(),
+];
 
-//get tasks assigned to me
-router.get('/my-tasks', protect, getMyTasks);
-//update task status
-router.put('/:taskId/status', protect, [
-    body('status').notEmpty().isIn(['pending', 'in-progress', 'done']).withMessage('Status must be pending, in-progress, or done')
-], updateTaskStatus);
+router.use(protect);
 
-//update task
-router.put('/:taskId', protect, [
-    body('title').optional().notEmpty().withMessage('Title cannot be empty'),
-    body('assignedTo').optional().notEmpty().withMessage('Assigned User ID cannot be empty'),
-    body('status').optional().isIn(['pending', 'in-progress', 'done']).withMessage('Status must be pending, in-progress, or done'),
-    body('priority').optional().isIn(['low', 'medium', 'high']).withMessage('Priority must be low, medium, or high'),
-    body('deadline').optional().isISO8601().toDate().withMessage('Deadline must be a valid date')
-], updateTask);
+router.post(
+  '/create',
+  [
+    body('title').trim().notEmpty().withMessage('Title is required'),
+    body('projectId').isMongoId().withMessage('Please choose a project'),
+    body('assignedTo').optional({ values: 'falsy' }).isMongoId().withMessage('Invalid assignee'),
+    ...optionalFields(),
+  ],
+  validate,
+  createTask
+);
 
-//delete task by id
-router.delete('/:taskId', protect, deleteTask);
+router.get('/all', getAllTasks);
+router.get('/my-tasks', getMyTasks);
+router.get('/project/:projectId', [param('projectId').isMongoId().withMessage('Invalid project id')], validate, getProjectTasks);
+router.get('/:taskId', [taskId], validate, getTaskById);
 
-//add comment to task
-router.post('/:taskId/comment', protect, [
-    body('text').notEmpty().withMessage('Comment text is required'),
-    body('createdBy').notEmpty().withMessage('Commenter User ID is required')
-], addCommentToTask);
+router.put(
+  '/:taskId/status',
+  [taskId, body('status').isIn(STATUSES).withMessage('Invalid status')],
+  validate,
+  updateTaskStatus
+);
+router.put(
+  '/:taskId',
+  [
+    taskId,
+    body('title').optional().trim().notEmpty().withMessage('Title cannot be empty'),
+    body('assignedTo').optional().isMongoId().withMessage('Invalid assignee'),
+    ...optionalFields(),
+  ],
+  validate,
+  updateTask
+);
+router.post(
+  '/:taskId/review',
+  [taskId, body('decision').isIn(['approve', 'changes']).withMessage('Decision must be approve or changes'), body('note').optional().isString()],
+  validate,
+  reviewTask
+);
+router.delete('/:taskId', [taskId], validate, deleteTask);
+
+router.post('/:taskId/comment', [taskId, body('text').trim().notEmpty().withMessage('Comment cannot be empty')], validate, addCommentToTask);
+router.delete('/:taskId/comment/:commentId', [taskId, param('commentId').isMongoId()], validate, deleteComment);
 
 export default router;
-
